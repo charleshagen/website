@@ -1,0 +1,347 @@
+{%- comment -%}
+============================================================================
+ noise-plotter.html  —  Jekyll include
+----------------------------------------------------------------------------
+ Interactive bar plotter for the relative contribution of the four main
+ noise sources to the TOTAL NOISE VARIANCE of a single sub-exposure.
+ Variances add, so the bars sum to 100%.
+
+   Read noise            variance = sigma_read^2       (independent of time)
+   Dark shot noise       variance = dark_current * t
+   Target shot noise     variance = target_flux   * t
+   Light-pollution shot  variance = light_poll    * t
+
+ USAGE (live, all sliders draggable):
+   {% raw %}{% include noise-plotter.html %}{% endraw %}
+
+ USAGE (a fixed figure for an article — lock any subset):
+   {% raw %}{% include noise-plotter.html
+        exposure=120        lock_exposure=true
+        read_noise=1.5      lock_read_noise=true
+        light_pollution=8   lock_light_pollution=true %}{% endraw %}
+
+ Any parameter you don't pass keeps its default and stays draggable unless
+ you also pass its lock_* flag. Multiple includes per page are supported.
+
+ Parameters (value / lock flag):
+   exposure / lock_exposure                 seconds
+   read_noise / lock_read_noise             e-            (sigma, per read)
+   dark_current / lock_dark_current         e-/px/s
+   target_flux / lock_target_flux           e-/px/s
+   light_pollution / lock_light_pollution   e-/px/s
+============================================================================
+{%- endcomment -%}
+
+{%- assign p_exposure       = include.exposure        | default: 60   -%}
+{%- assign p_read_noise     = include.read_noise       | default: 1.5  -%}
+{%- assign p_dark_current   = include.dark_current     | default: 0.02 -%}
+{%- assign p_target_flux    = include.target_flux      | default: 0.5  -%}
+{%- assign p_light_pollution= include.light_pollution  | default: 5    -%}
+
+{%- assign lock_exposure = false -%}
+{%- if include.lock_exposure == true or include.lock_exposure == 'true' -%}{%- assign lock_exposure = true -%}{%- endif -%}
+{%- assign lock_read_noise = false -%}
+{%- if include.lock_read_noise == true or include.lock_read_noise == 'true' -%}{%- assign lock_read_noise = true -%}{%- endif -%}
+{%- assign lock_dark_current = false -%}
+{%- if include.lock_dark_current == true or include.lock_dark_current == 'true' -%}{%- assign lock_dark_current = true -%}{%- endif -%}
+{%- assign lock_target_flux = false -%}
+{%- if include.lock_target_flux == true or include.lock_target_flux == 'true' -%}{%- assign lock_target_flux = true -%}{%- endif -%}
+{%- assign lock_light_pollution = false -%}
+{%- if include.lock_light_pollution == true or include.lock_light_pollution == 'true' -%}{%- assign lock_light_pollution = true -%}{%- endif -%}
+
+{%- assign p_title_font       = include.title_font       | default: '' -%}
+{%- assign p_heading_selector = include.heading_selector | default: '' -%}
+{%- assign p_copy_weight = false -%}
+{%- if include.copy_title_weight == true or include.copy_title_weight == 'true' -%}{%- assign p_copy_weight = true -%}{%- endif -%}
+
+{%- capture uid -%}{%- increment noise_plotter_uid -%}{%- endcapture -%}
+
+<div id="np-{{ uid }}" class="np-root" role="group" aria-label="Imaging noise contribution plotter"></div>
+
+{% raw %}
+<script>
+(function () {
+  if (!window.NoisePlotterBuildAll) {
+
+    var PARAMS = [
+      { key: 'exposure',        label: 'Exposure',        unit: 's',       scale: 'log',    min: 5,  max: 3600 },
+      { key: 'read_noise',      label: 'Read noise',      unit: 'e-RMS',   scale: 'linear', min: 0.1, max: 15, step: 0.1 },
+      { key: 'dark_current',    label: 'Dark current',    unit: 'e-/px/s', scale: 'log',    min: 0.0001, max: 0.1 },
+      { key: 'target_flux',     label: 'Target flux',     unit: 'e-/px/s', scale: 'log',    min: 0.0001,  max: 100 },
+      { key: 'light_pollution', label: 'Light pollution', unit: 'e-/px/s', scale: 'log',    min: 0.001,   max: 1000 }
+    ];
+    var LOG_POS = 1000; // slider position resolution for log params
+
+    function toPos(p, val) {
+      if (p.scale !== 'log') return val;
+      val = Math.min(p.max, Math.max(p.min, val));
+      return Math.round(LOG_POS * Math.log(val / p.min) / Math.log(p.max / p.min));
+    }
+    function fromPos(p, pos) {
+      if (p.scale !== 'log') return pos;
+      return p.min * Math.pow(p.max / p.min, pos / LOG_POS);
+    }
+    function fmtNum(v) {
+      if (!isFinite(v) || v === 0) return '0';
+      var a = Math.abs(v);
+      if (a >= 1000) return String(Math.round(v));
+      if (a >= 100)  return v.toFixed(0);
+      if (a >= 10)   return v.toFixed(1);
+      if (a >= 1)    return v.toFixed(2);
+      if (a >= 0.01) return v.toFixed(3);
+      if (a >= 0.001) return v.toFixed(4);
+      var d = 1 - Math.floor(Math.log10(a)); // widen decimals to keep ~2 significant figures
+      return v.toFixed(Math.min(d, 100));
+    }
+
+    var SOURCES = [
+      { key: 'read',   label: 'Read',        cvar: '--np-read'   },
+      { key: 'dark',   label: 'Dark Shot',   cvar: '--np-dark'   },
+      { key: 'target', label: 'Target Shot', cvar: '--np-target' },
+      { key: 'lp',     label: 'Light Pollution',cvar: '--np-lp'     }
+    ];
+
+    function injectStyleOnce() {
+      if (document.getElementById('np-style')) return;
+      var css = [
+        '.np-root{',
+        '--np-bg:#333333;--np-line:rgba(255,255,255,.10);--np-border:#4a4a4a;',
+        '--np-text:#e7e7e7;--np-muted:#9c9c9c;',
+        '--np-read:#6f93b8;--np-dark:#9e83bc;--np-target:#5cae90;--np-lp:#c9a24e;',
+        'background:var(--np-bg);color:var(--np-text);border:1px solid var(--np-border);',
+        'border-radius:6px;padding:22px 24px 20px;max-width:980px;margin:1.75rem auto;',
+        'font-family:inherit;font-size:15px;line-height:1.5;}',
+        '.np-root *{box-sizing:border-box;}',
+        '.np-title{font-size:16px;font-weight:600;color:var(--np-text);margin:0 0 14px;}',
+        '.np-cols{display:grid;grid-template-columns:minmax(280px,340px) 1fr;gap:32px;align-items:start;}',
+        '.np-right{min-width:0;}',
+        '.np-plot{width:100%;height:auto;display:block;margin:0 0 4px;}',
+        '.np-cap{color:var(--np-muted);font-size:13px;line-height:1.45;text-align:center;',
+        'margin:2px auto 14px;max-width:60ch;}',
+        '.np-readout{display:flex;gap:28px;flex-wrap:wrap;padding-top:14px;',
+        'border-top:1px solid var(--np-line);}',
+        '.np-stat{display:flex;flex-direction:column;gap:2px;}',
+        '.np-stat .k{font-size:12px;color:var(--np-muted);}',
+        '.np-stat .v{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums;}',
+        '.np-ctrls{display:flex;flex-direction:column;gap:16px;}',
+        '.np-row{display:flex;flex-direction:column;gap:7px;}',
+        '.np-row-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;}',
+        '.np-row label{font-size:13.5px;color:var(--np-text);}',
+        '.np-row .np-val{font-size:13px;color:var(--np-muted);white-space:nowrap;',
+        'font-variant-numeric:tabular-nums;}',
+        '.np-row input[type=range]{width:100%;accent-color:#b9b9b9;cursor:pointer;height:20px;margin:0;}',
+        '.np-row.locked input[type=range]{cursor:not-allowed;opacity:.45;accent-color:var(--np-muted);}',
+        '.np-lockbadge{font-size:11px;color:var(--np-muted);margin-left:8px;font-style:italic;}',
+        '.np-root :focus-visible{outline:2px solid #b9b9b9;outline-offset:2px;}',
+        '@media (max-width:700px){.np-cols{grid-template-columns:1fr;gap:22px;}',
+        '.np-left{order:2;}.np-right{order:1;}}'
+      ].join('');
+      var s = document.createElement('style');
+      s.id = 'np-style';
+      s.textContent = css;
+      document.head.appendChild(s);
+    }
+
+    function compute(state) {
+      var t = +state.exposure, sr = +state.read_noise, D = +state.dark_current,
+          S = +state.target_flux, B = +state.light_pollution;
+      var v = { read: sr * sr, dark: D * t, target: S * t, lp: B * t };
+      var vtot = v.read + v.dark + v.target + v.lp;
+      var ntot = Math.sqrt(vtot);
+      var signal = S * t;
+      return { variance: v, vtot: vtot, ntot: ntot, signal: signal,
+               snr: ntot > 0 ? signal / ntot : 0 };
+    }
+
+
+
+    function renderPlot(svg, cfg) {
+      var c = compute(cfg.state);
+      var pct = SOURCES.map(function (s) {
+        return c.vtot > 0 ? c.variance[s.key] / c.vtot * 100 : 0;
+      });
+
+      var W = 640, H = 250, padL = 42, padR = 14, padT = 22, padB = 42;
+      var plotW = W - padL - padR, plotH = H - padT - padB;
+      var n = SOURCES.length, slot = plotW / n, bw = Math.min(96, slot * 0.56);
+      var parts = [];
+
+      // y grid 0..100%
+      for (var g = 0; g <= 4; g++) {
+        var val = g * 25;
+        var gy = padT + plotH - (plotH * g / 4);
+        parts.push('<line x1="' + padL + '" y1="' + gy + '" x2="' + (W - padR) + '" y2="' + gy +
+                   '" stroke="var(--np-line)" stroke-width="1"' + (g === 0 ? '' : ' stroke-dasharray="2 5"') + '/>');
+        parts.push('<text x="' + (padL - 8) + '" y="' + (gy + 4) +
+                   '" text-anchor="end" font-size="11.5" fill="var(--np-muted)">' + val + '%</text>');
+      }
+
+      SOURCES.forEach(function (s, i) {
+        var val = pct[i];
+        var h = (val / 100) * plotH;
+        if (h < 0) h = 0;
+        var cx = padL + slot * i + slot / 2;
+        var x = cx - bw / 2;
+        var y = padT + plotH - h;
+        parts.push('<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1) +
+                   '" height="' + h.toFixed(1) + '" rx="3" fill="var(' + s.cvar + ')"/>');
+        parts.push('<text x="' + cx.toFixed(1) + '" y="' + (y - 7).toFixed(1) +
+                   '" text-anchor="middle" font-size="13" font-weight="600" fill="var(--np-text)">' +
+                   val.toFixed(1) + '%</text>');
+        parts.push('<text x="' + cx.toFixed(1) + '" y="' + (padT + plotH + 20).toFixed(1) +
+                   '" text-anchor="middle" font-size="12.5" fill="var(--np-muted)">' + s.label + '</text>');
+      });
+
+      svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+      svg.innerHTML = parts.join('');
+    }
+
+    function buildOne(cfg) {
+      var root = document.getElementById(cfg.id);
+      if (!root) return;
+      cfg.state = {};
+      PARAMS.forEach(function (p) {
+        var v = +cfg.values[p.key];
+        if (p.scale === 'log') v = Math.min(p.max, Math.max(p.min, v));
+        cfg.state[p.key] = v;
+      });
+
+      var title = document.createElement('p');
+      title.className = 'np-title';
+      title.textContent = 'Noise Contribution';
+      root.appendChild(title);
+
+      // Match the site's heading typeface. An explicit title_font wins;
+      // otherwise copy the computed font off an existing page heading so we
+      // inherit whatever face the theme uses, without adding a TOC heading.
+      (function applyTitleFont() {
+        if (cfg.titleFont) { title.style.fontFamily = cfg.titleFont; return; }
+        var sel = cfg.headingSelector ||
+          'article h1, article h2, .post-content h1, .post-content h2, main h1, main h2, h1, h2, h3';
+        function pick() {
+          var h = document.querySelector(sel);
+          if (h) {
+            var cs = getComputedStyle(h);
+            title.style.fontFamily = cs.fontFamily;
+            if (cfg.copyTitleWeight) title.style.fontWeight = cs.fontWeight;
+            return true;
+          }
+          return false;
+        }
+        if (!pick()) {
+          document.addEventListener('DOMContentLoaded', pick, { once: true });
+        }
+      })();
+
+      var cols = document.createElement('div');
+      cols.className = 'np-cols';
+      var left = document.createElement('div');
+      left.className = 'np-left';
+      var right = document.createElement('div');
+      right.className = 'np-right';
+      cols.appendChild(left);
+      cols.appendChild(right);
+      root.appendChild(cols);
+
+      var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', 'np-plot');
+      svg.setAttribute('role', 'img');
+      right.appendChild(svg);
+
+      var cap = document.createElement('p');
+      cap.className = 'np-cap';
+      cap.textContent = 'Share of total noise variance.';
+      right.appendChild(cap);
+
+      var readout = document.createElement('div');
+      readout.className = 'np-readout';
+      readout.innerHTML =
+        '<span class="np-stat"><span class="k">Total noise</span><span class="v" data-stat="ntot"></span></span>' +
+        '<span class="np-stat"><span class="k">Sub SNR</span><span class="v" data-stat="snr"></span></span>' +
+        '<span class="np-stat"><span class="k">Dominant noise source</span><span class="v" data-stat="dom"></span></span>';
+      right.appendChild(readout);
+
+      var ctrls = document.createElement('div');
+      ctrls.className = 'np-ctrls';
+      PARAMS.forEach(function (p) {
+        var locked = !!cfg.locks[p.key];
+        var row = document.createElement('div');
+        row.className = 'np-row' + (locked ? ' locked' : '');
+        var inputId = cfg.id + '-' + p.key;
+        row.innerHTML =
+          '<div class="np-row-top">' +
+            '<label for="' + inputId + '">' + p.label +
+              (locked ? '<span class="np-lockbadge">locked</span>' : '') + '</label>' +
+            '<span class="np-val" data-val="' + p.key + '"></span>' +
+          '</div>' +
+          '<input id="' + inputId + '" type="range" min="' + (p.scale === 'log' ? 0 : p.min) +
+            '" max="' + (p.scale === 'log' ? LOG_POS : p.max) +
+            '" step="' + (p.scale === 'log' ? 1 : p.step) +
+            '" value="' + toPos(p, cfg.state[p.key]) + '"' + (locked ? ' disabled' : '') + '>';
+        ctrls.appendChild(row);
+        var input = row.querySelector('input');
+        input.addEventListener('input', function () {
+          cfg.state[p.key] = fromPos(p, +input.value);
+          update();
+        });
+      });
+      left.appendChild(ctrls);
+
+      function update() {
+        renderPlot(svg, cfg);
+        var c = compute(cfg.state);
+        readout.querySelector('[data-stat="ntot"]').textContent = c.ntot.toFixed(2) + ' e-';
+        readout.querySelector('[data-stat="snr"]').textContent = c.snr.toFixed(1);
+        var dom = SOURCES[0], best = -1;
+        SOURCES.forEach(function (s) {
+          if (c.variance[s.key] > best) { best = c.variance[s.key]; dom = s; }
+        });
+        var domEl = readout.querySelector('[data-stat="dom"]');
+        domEl.textContent = dom.label;
+        domEl.style.color = 'var(' + dom.cvar + ')';
+        PARAMS.forEach(function (p) {
+          var el = root.querySelector('[data-val="' + p.key + '"]');
+          if (el) el.textContent = fmtNum(cfg.state[p.key]) + ' ' + p.unit;
+        });
+      }
+      update();
+    }
+
+    window.NoisePlotterBuildAll = function () {
+      injectStyleOnce();
+      (window.NoisePlotterConfigs || []).forEach(function (cfg) {
+        if (cfg.__built) return;
+        cfg.__built = true;
+        buildOne(cfg);
+      });
+    };
+  }
+  window.NoisePlotterBuildAll();
+})();
+</script>
+{% endraw %}
+
+<script>
+window.NoisePlotterConfigs = window.NoisePlotterConfigs || [];
+window.NoisePlotterConfigs.push({
+  id: "np-{{ uid }}",
+  titleFont: "{{ p_title_font }}",
+  headingSelector: "{{ p_heading_selector }}",
+  copyTitleWeight: {{ p_copy_weight }},
+  values: {
+    exposure:        {{ p_exposure }},
+    read_noise:      {{ p_read_noise }},
+    dark_current:    {{ p_dark_current }},
+    target_flux:     {{ p_target_flux }},
+    light_pollution: {{ p_light_pollution }}
+  },
+  locks: {
+    exposure:        {{ lock_exposure }},
+    read_noise:      {{ lock_read_noise }},
+    dark_current:    {{ lock_dark_current }},
+    target_flux:     {{ lock_target_flux }},
+    light_pollution: {{ lock_light_pollution }}
+  }
+});
+if (window.NoisePlotterBuildAll) window.NoisePlotterBuildAll();
+</script>
