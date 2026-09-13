@@ -93,11 +93,16 @@
       var d = 1 - Math.floor(Math.log10(a)); // widen decimals to keep ~2 significant figures
       return v.toFixed(Math.min(d, 100));
     }
+    function fmtSig2(v) {
+      if (!isFinite(v) || v === 0) return '0';
+      var d = 1 - Math.floor(Math.log10(Math.abs(v)));
+      return v.toFixed(Math.max(d, 0));
+    }
 
     var SOURCES = [
-      { key: 'read',   label: 'Read',        cvar: '--np-read'   },
-      { key: 'dark',   label: 'Dark Shot',   cvar: '--np-dark'   },
-      { key: 'target', label: 'Target Shot', cvar: '--np-target' },
+      { key: 'read',   label: 'Read Noise',        cvar: '--np-read'   },
+      { key: 'dark',   label: 'Dark Noise',   cvar: '--np-dark'   },
+      { key: 'target', label: 'Target Shot Noise', cvar: '--np-target' },
       { key: 'lp',     label: 'Light Pollution',cvar: '--np-lp'     }
     ];
 
@@ -151,6 +156,19 @@
       var signal = S * t;
       return { variance: v, vtot: vtot, ntot: ntot, signal: signal,
                snr: ntot > 0 ? signal / ntot : 0 };
+    }
+
+    // SNR after stacking enough sub-exposures of length `state.exposure` to
+    // reach `totalT` seconds of total integration. Read noise is added once
+    // per sub-exposure; the other noise sources scale with total time.
+    function computeStack(state, totalT) {
+      var t = +state.exposure, sr = +state.read_noise, D = +state.dark_current,
+          S = +state.target_flux, B = +state.light_pollution;
+      var n = totalT / t;
+      var vtot = n * sr * sr + (D + S + B) * totalT;
+      var ntot = Math.sqrt(vtot);
+      var signal = S * totalT;
+      return { ntot: ntot, signal: signal, snr: ntot > 0 ? signal / ntot : 0 };
     }
 
 
@@ -258,6 +276,7 @@
       readout.innerHTML =
         '<span class="np-stat"><span class="k">Total noise</span><span class="v" data-stat="ntot"></span></span>' +
         '<span class="np-stat"><span class="k">Sub SNR</span><span class="v" data-stat="snr"></span></span>' +
+        '<span class="np-stat"><span class="k">10hr integration SNR</span><span class="v" data-stat="snr1h"></span></span>' +
         '<span class="np-stat"><span class="k">Dominant noise source</span><span class="v" data-stat="dom"></span></span>';
       right.appendChild(readout);
 
@@ -291,7 +310,9 @@
         renderPlot(svg, cfg);
         var c = compute(cfg.state);
         readout.querySelector('[data-stat="ntot"]').textContent = c.ntot.toFixed(2) + ' e-';
-        readout.querySelector('[data-stat="snr"]').textContent = c.snr.toFixed(1);
+        readout.querySelector('[data-stat="snr"]').textContent = fmtSig2(c.snr);
+        var c1h = computeStack(cfg.state, 36000);
+        readout.querySelector('[data-stat="snr1h"]').textContent = fmtSig2(c1h.snr);
         var dom = SOURCES[0], best = -1;
         SOURCES.forEach(function (s) {
           if (c.variance[s.key] > best) { best = c.variance[s.key]; dom = s; }

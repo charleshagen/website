@@ -226,7 +226,7 @@ In this example we are imaging the exact same target as before, a bright broadba
     light_pollution=0.72    lock_light_pollution=true
 %}
 
-Similar story as in Example 1 - Unless the exposure is set dramatically low, shot noise remains the dominant noise source. So we come to a similar conclusion as last time. We might as wel use as long of an exposure as we can get away with so that we don't have to store or stack as much data. While we're at it, we might as well set the cooler low on the camera to minimize hot pixels, even if the dark current isn't contributing much to our noise profile.
+Similar story as in Example 1 - Unless the exposure is set dramatically low, shot noise remains the dominant noise source. So we come to a similar conclusion as last time. We might as well use as long of an exposure as we can get away with so that we don't have to store or stack as much data. While we're at it, we might as well set the cooler low on the camera to minimize hot pixels, even if the dark current isn't contributing much to our noise profile.
 
 * * * 
 
@@ -253,24 +253,42 @@ At about 600s exposure time, read noise becomes the dominant noise source, and m
 
 * * * 
 
-
-
-
-
 <!-- ==== WORK NEEDED BELOW THIS LINE ================================================================== -->
 
 ## Noise Perception 
 
-We have talked a lot about the mathematical foundation for SNR and noise, but we haven't talked much about the implications within an image. Intuitively, we know that higher SNR is better, but is that always true? Unfortunately, the numbers can be deceivin and it is often not as clear cut as it looks on the surface.  
+We have talked a lot about the mathematical foundation for SNR and noise, but we haven't talked much about the implications within an image. Intuitively, we know that higher SNR is better, but is that always true? Unfortunately, the numbers can be deceiving and it is often not as clear cut as it looks on the surface.
 
+
+Consider this example. Shown are six disks, all 2x different in diameter from their neighbors, but with the exact same surface brightness and the exact same per-pixel SNR. If we were to only consider the per-pixel SNR, we would assume that each of these disks should be equally perceptible. However, that is clearly not the case. Had I not said that there were six, you could be forgiven for not even seeing the rightmost disk. 
+
+![Same-SNR Circles](https://nightphotons.s3.amazonaws.com/assets/img/guides/noise/same_brightness_noise.png){:style="display:block; margin-left:auto; margin-right:auto" width="85%"}
+
+Six equal-surface-brightness disks in a noisy field.
+{:.figcaption}
+
+
+
+
+To double the sampling, I find that you need about $$\small{\sqrt{2}}$$ less surface brightness in the same noise environment to yield an image with the same *perceptibility*. If this image were downsampled to the same scale as the reference, perceptibility would increase beyond the original reference, however. This has implications for optic selection. As compared to a given reference system, doubling the sampling would require an aperture $$\small{2^{1.5}}$$ times larger. For example, comparing a 50mm f/5 system to one that produces twice as fine sampling would require an 85mm f/6 scope with the same detector.  
+{:.note}
+
+
+
+
+Similarly, if we had six telescopes imaging the same target, say, a 400mm, 200mm, 100mm, 50mm, 25mm, and a 12.5mm telescope, all at f/4 imaging the same target (this generic disk), we would expect to see these exact same results. The largest disk on the left is clearly discernable  
+
+The key bit we have been missing to this point is the size of the object we are interested in, specifically, how large the object is on our detector. Very large objects with low surface brightnesses can be observed rather easily, but objects that are both faint and small are markedly harder to detect. 
+
+
+For larger features, unless you downsample, you will need more signal to see it as the same SNR as 
 
 
 ### The *f*-ratio Trap 
 
 
 
-(Equal surface brightness / SNR circles in a noisy field)
-on-paper SNR can be deceiving...
+
 
 
 * * * 
