@@ -230,7 +230,7 @@
     return null;
   }
 
-  var FADE_MS = 250; // keep in sync with the .ic-slide transition
+  var FADE_MS = 250; /* keep in sync with the .ic-slide transition */
 
   function show(root, idx) {
     var slides = root.querySelectorAll('.ic-slide');
@@ -248,8 +248,10 @@
     var from = parseInt(root.getAttribute('data-ic-index') || '0', 10);
     if (from === idx) return;
 
-    // Any image left over from an unfinished fade is dropped now, so only the
-    // image being replaced sits underneath the one fading in.
+    /*
+       Any image left over from an unfinished fade is dropped now, so only the
+       image being replaced sits underneath the one fading in.
+    */
     if (root.icFadeTimer) clearTimeout(root.icFadeTimer);
     for (var j = 0; j < n; j++) slides[j].classList.remove('is-prev');
 
@@ -307,7 +309,7 @@
     step(root, e.key === 'ArrowRight' ? 1 : -1);
   });
 
-  // Swipe on touch devices
+  /* Swipe on touch devices */
   var touchX = null, touchY = null, touchRoot = null;
 
   document.addEventListener('touchstart', function (e) {
