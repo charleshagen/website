@@ -1,0 +1,396 @@
+{%- comment -%}
+============================================================================
+ image-carousel.html  —  Jekyll include
+----------------------------------------------------------------------------
+ An image carousel with the same arrow buttons as the `mouseover-swap`
+ blocks used throughout the guides, plus dot indicators centered along the
+ bottom of the image and a caption that changes with the visible image.
+
+ USAGE (simple, pipe-delimited lists):
+   {% raw %}{% include image-carousel.html
+        ratio="1500/1130"
+        images="https://…/one.jpg|https://…/two.jpg|https://…/three.jpg"
+        captions="First image|Second image|Third image" %}{% endraw %}
+
+ USAGE (from front matter or a data file):
+   ---
+   slides:
+     - src: https://…/one.jpg
+       caption: First image
+       alt: Linear stars
+     - src: https://…/two.jpg
+       caption: Second image
+   ---
+   {% raw %}{% include image-carousel.html slides=page.slides ratio="3/2" %}{% endraw %}
+
+ Parameters:
+   images     pipe-delimited list of image URLs        (required unless `slides`)
+   captions   pipe-delimited list of captions          (optional, may be shorter)
+   alts       pipe-delimited list of alt text          (optional, defaults to caption)
+   slides     array of objects with src/caption/alt    (alternative to the above)
+   sep        separator for the delimited lists        (default "|")
+   ratio      aspect ratio of the image box            (default "3/2")
+   width      width of the whole block                 (default "90%")
+   fit        object-fit for the images                (default "contain")
+   loop       wrap around at the ends                  (default true)
+   class      extra class names for the root element   (optional)
+
+ Multiple carousels per page are supported.
+============================================================================
+{%- endcomment -%}
+
+{%- capture uid -%}{%- increment image_carousel_uid -%}{%- endcapture -%}
+
+{%- assign ic_sep    = include.sep    | default: '|'    -%}
+{%- assign ic_ratio  = include.ratio  | default: '3/2'  -%}
+{%- assign ic_width  = include.width  | default: '90%'  -%}
+{%- assign ic_fit    = include.fit    | default: 'contain' -%}
+{%- assign ic_class  = include.class  | default: ''     -%}
+
+{%- assign ic_loop = true -%}
+{%- if include.loop == false or include.loop == 'false' -%}{%- assign ic_loop = false -%}{%- endif -%}
+
+{%- if include.slides -%}
+  {%- assign ic_slides = include.slides -%}
+  {%- assign ic_count  = ic_slides | size -%}
+{%- else -%}
+  {%- assign ic_srcs = include.images   | split: ic_sep -%}
+  {%- assign ic_caps = include.captions | split: ic_sep -%}
+  {%- assign ic_alts = include.alts     | split: ic_sep -%}
+  {%- assign ic_count = ic_srcs | size -%}
+{%- endif -%}
+
+{%- comment -%}
+ Liquid's `increment` counter is shared across the whole build, not reset per
+ page, so `uid` cannot be used to emit the shared CSS/JS only once. The CSS is
+ idempotent and the script guards itself with `window.ImageCarouselReady`, so
+ both are emitted with every carousel instead.
+{%- endcomment -%}
+<style>
+.ic-root {
+  display: block;
+  max-width: 100%;
+  margin: 40px auto 20px;
+}
+
+.ic-stage {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 5px;
+}
+
+.ic-stage .ic-slide {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  z-index: 0;
+  transition: opacity .25s ease-in-out;
+  pointer-events: none;
+}
+
+/*
+  The incoming image fades in *on top of* the outgoing one, which is held at
+  full opacity underneath until the fade finishes. Fading both at once would
+  leave them each half transparent mid-way, dipping through the page
+  background instead of going straight from one image to the next.
+*/
+.ic-stage .ic-slide.is-prev {
+  opacity: 1;
+  z-index: 1;
+}
+
+.ic-stage .ic-slide.is-active {
+  opacity: 1;
+  z-index: 2;
+}
+
+/* The controls sit above the slide stack (which uses z-index 0-2 to fade). */
+.ic-stage .center {
+  margin: 0;
+  position: absolute;
+  top: 50%;
+  z-index: 3;
+  -ms-transform: translateY(-50%);
+  transform: translateY(-50%);
+}
+
+.ic-stage .right {
+  margin-right: 5px;
+  right: 0;
+}
+
+.ic-stage .left {
+  margin-left: 5px;
+  left: 0;
+}
+
+.ic-stage .button {
+  font-size: 1.5em;
+  border-radius: 5px;
+  background-color: rgba(30,30,30,0.6);
+  color: #fff;
+  padding: 8px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ic-dots {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  z-index: 3;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background-color: rgba(30,30,30,0.6);
+}
+
+.ic-dot {
+  position: relative;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background-color: rgba(255,255,255,0.45);
+  cursor: pointer;
+  transition: background-color .2s ease-in-out, transform .2s ease-in-out;
+}
+
+/* Larger touch target than the visible dot */
+.ic-dot::before {
+  content: "";
+  position: absolute;
+  top: -8px;
+  right: -4px;
+  bottom: -8px;
+  left: -4px;
+}
+
+.ic-dot:hover {
+  background-color: rgba(255,255,255,0.75);
+}
+
+.ic-dot.is-active {
+  background-color: #fff;
+  transform: scale(1.15);
+}
+
+.ic-captions {
+  display: grid;
+  margin-top: 0.5rem;
+  margin-bottom: 0;
+  text-align: center;
+}
+
+/*
+  Captions share one grid cell, so the outgoing one is dropped immediately
+  and only the incoming one fades in — cross-fading them would briefly
+  overlap two half-transparent lines of text.
+*/
+.ic-caption {
+  grid-area: 1 / 1;
+  opacity: 0;
+  visibility: hidden;
+}
+
+.ic-caption.is-active {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity .25s ease-in-out;
+}
+
+.ic-root .button:focus-visible,
+.ic-root .ic-dot:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+</style>
+
+{% raw %}
+<script>
+(function () {
+  if (window.ImageCarouselReady) return;
+  window.ImageCarouselReady = true;
+
+  var CONTROLS = '.ic-prev, .ic-next, .ic-dot';
+
+  function closest(el, sel) {
+    while (el && el.nodeType === 1) {
+      if (el.matches ? el.matches(sel) : el.msMatchesSelector(sel)) return el;
+      el = el.parentElement;
+    }
+    return null;
+  }
+
+  var FADE_MS = 250; // keep in sync with the .ic-slide transition
+
+  function show(root, idx) {
+    var slides = root.querySelectorAll('.ic-slide');
+    var dots = root.querySelectorAll('.ic-dot');
+    var caps = root.querySelectorAll('.ic-caption');
+    var n = slides.length;
+    if (!n) return;
+
+    if (root.getAttribute('data-ic-loop') === 'false') {
+      idx = Math.max(0, Math.min(n - 1, idx));
+    } else {
+      idx = ((idx % n) + n) % n;
+    }
+
+    var from = parseInt(root.getAttribute('data-ic-index') || '0', 10);
+    if (from === idx) return;
+
+    // Any image left over from an unfinished fade is dropped now, so only the
+    // image being replaced sits underneath the one fading in.
+    if (root.icFadeTimer) clearTimeout(root.icFadeTimer);
+    for (var j = 0; j < n; j++) slides[j].classList.remove('is-prev');
+
+    for (var i = 0; i < n; i++) {
+      var on = (i === idx);
+      if (i === from) slides[i].classList.add('is-prev');
+      slides[i].classList.toggle('is-active', on);
+      slides[i].setAttribute('aria-hidden', on ? 'false' : 'true');
+      if (dots[i]) {
+        dots[i].classList.toggle('is-active', on);
+        dots[i].setAttribute('aria-selected', on ? 'true' : 'false');
+        dots[i].setAttribute('tabindex', on ? '0' : '-1');
+      }
+      if (caps[i]) caps[i].classList.toggle('is-active', on);
+    }
+
+    root.setAttribute('data-ic-index', idx);
+
+    root.icFadeTimer = setTimeout(function () {
+      root.icFadeTimer = null;
+      for (var k = 0; k < n; k++) slides[k].classList.remove('is-prev');
+    }, FADE_MS);
+  }
+
+  function step(root, delta) {
+    show(root, parseInt(root.getAttribute('data-ic-index') || '0', 10) + delta);
+  }
+
+  function activate(el) {
+    var root = closest(el, '.ic-root');
+    if (!root) return;
+    if (el.classList.contains('ic-dot')) {
+      show(root, parseInt(el.getAttribute('data-ic-goto'), 10) || 0);
+    } else {
+      step(root, el.classList.contains('ic-next') ? 1 : -1);
+    }
+  }
+
+  document.addEventListener('click', function (e) {
+    var el = closest(e.target, CONTROLS);
+    if (el) activate(el);
+  });
+
+  document.addEventListener('keydown', function (e) {
+    var control = closest(e.target, CONTROLS);
+    if (control && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar')) {
+      e.preventDefault();
+      activate(control);
+      return;
+    }
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    var root = closest(e.target, '.ic-root');
+    if (!root) return;
+    e.preventDefault();
+    step(root, e.key === 'ArrowRight' ? 1 : -1);
+  });
+
+  // Swipe on touch devices
+  var touchX = null, touchY = null, touchRoot = null;
+
+  document.addEventListener('touchstart', function (e) {
+    touchRoot = closest(e.target, '.ic-root');
+    if (!touchRoot || e.touches.length !== 1) { touchRoot = null; return; }
+    touchX = e.touches[0].clientX;
+    touchY = e.touches[0].clientY;
+  }, { passive: true });
+
+  document.addEventListener('touchend', function (e) {
+    if (!touchRoot || touchX === null) return;
+    var t = e.changedTouches[0];
+    var dx = t.clientX - touchX;
+    var dy = t.clientY - touchY;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
+      step(touchRoot, dx < 0 ? 1 : -1);
+    }
+    touchX = touchY = touchRoot = null;
+  }, { passive: true });
+})();
+</script>
+{% endraw %}
+
+
+<div id="ic-{{ uid }}"
+     class="ic-root{% if ic_class != '' %} {{ ic_class }}{% endif %}"
+     style="width: {{ ic_width }};"
+     data-ic-index="0"
+     data-ic-loop="{{ ic_loop }}"
+     role="group"
+     aria-roledescription="carousel"
+     aria-label="{{ include.label | default: 'Image carousel' }}">
+
+  <div class="ic-stage" style="aspect-ratio: {{ ic_ratio }};">
+    {%- for i in (1..ic_count) -%}
+      {%- assign idx = forloop.index0 -%}
+      {%- if include.slides -%}
+        {%- assign slide = ic_slides[idx] -%}
+        {%- assign src = slide.src -%}
+        {%- assign caption = slide.caption -%}
+        {%- assign alt = slide.alt | default: slide.caption | default: '' -%}
+      {%- else -%}
+        {%- assign src = ic_srcs[idx] | strip -%}
+        {%- assign caption = ic_caps[idx] | strip -%}
+        {%- assign alt = ic_alts[idx] | default: caption | strip -%}
+      {%- endif -%}
+    <img class="ic-slide{% if idx == 0 %} is-active{% endif %}"
+         src="{{ src }}"
+         alt="{{ alt | strip_html | escape }}"
+         aria-hidden="{% if idx == 0 %}false{% else %}true{% endif %}"
+         style="object-fit: {{ ic_fit }};"
+         {% if idx > 0 %}loading="lazy"{% endif %}>
+    {%- endfor -%}
+
+    {%- if ic_count > 1 -%}
+    <span class="center button left icon-arrow-left2 ic-prev"
+          role="button" tabindex="0" aria-label="Previous image"></span>
+    <span class="center button right icon-arrow-right2 ic-next"
+          role="button" tabindex="0" aria-label="Next image"></span>
+
+    <div class="ic-dots" role="tablist" aria-label="Choose image">
+      {%- for i in (1..ic_count) -%}
+        {%- assign idx = forloop.index0 -%}
+      <span class="ic-dot{% if idx == 0 %} is-active{% endif %}"
+            data-ic-goto="{{ idx }}"
+            role="tab"
+            tabindex="{% if idx == 0 %}0{% else %}-1{% endif %}"
+            aria-selected="{% if idx == 0 %}true{% else %}false{% endif %}"
+            aria-label="Image {{ forloop.index }} of {{ ic_count }}"></span>
+      {%- endfor -%}
+    </div>
+    {%- endif -%}
+  </div>
+
+  <p class="figcaption ic-captions" aria-live="polite">
+    {%- for i in (1..ic_count) -%}
+      {%- assign idx = forloop.index0 -%}
+      {%- if include.slides -%}
+        {%- assign caption = ic_slides[idx].caption -%}
+      {%- else -%}
+        {%- assign caption = ic_caps[idx] | strip -%}
+      {%- endif -%}
+    <span class="ic-caption{% if idx == 0 %} is-active{% endif %}">{{ caption }}</span>
+    {%- endfor -%}
+  </p>
+</div>
